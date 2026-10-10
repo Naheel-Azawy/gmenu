@@ -1,6 +1,11 @@
 delegate void OnYesNoAns(bool yes);
 
-int run_yesno(GMenuWin win, string? q=null, OnYesNoAns? onans=null) {
+// `onans' must be `owned': it is captured by the win.onlaunch closure below,
+// which outlives this call (and the caller's frame). A plain (unowned)
+// delegate parameter keeps no reference to the closure data of the lambda
+// passed in, so once the caller returned, `onans' pointed at freed memory
+// and invoking it on a Yes/No click segfaulted.
+int run_yesno(GMenuWin win, string? q=null, owned OnYesNoAns? onans=null) {
 	if (win.opts.prompt == null) {
 		win.opts.prompt = q == null ? "Are you sure?" : q + "?";
 	}
