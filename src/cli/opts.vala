@@ -4,7 +4,7 @@
 // --help text (see env_vars_help() below) both read from this table
 // instead of repeating the name/description/default themselves.
 // GMENU_EDITOR's default is "": it has no real fallback string, since
-// unset means "defer to $EDITOR, then autodetection" (see utils.vala's
+// unset means "defer to $EDITOR, then autodetection" (see process.vala's
 // get_editor()) rather than a fixed command.
 struct EnvVar {
 	public string name;
@@ -57,13 +57,13 @@ private string env_vars_help() {
 // noparse can't be here even in principle: reaching `cmd=set' at all
 // already requires stdin parsing to be on, so there's no line that
 // could ever mean "turn it on" once it's off.
-// dmenu.vala's frag_key_known() also reads this, so a name only ever
+// syntax.vala's frag_key_known() also reads this, so a name only ever
 // needs to be added here once.
 const string[] LIVE_SETTABLE = {
 	"title", "dims", "css", "maxcols", "index",
 	"isize", "maxlbl", "center", "horiz",
 	"stay", "notooltip", "full", "maxtoolbar",
-	"oneshot",
+	"oneshot", "layout",
 };
 
 private string live_settable_help() {
@@ -71,29 +71,34 @@ private string live_settable_help() {
 }
 
 class Opts {
-	public string mode     = "dmenu";
-	public string title    = null;
-	public string prompt   = null;
-	public string dims     = null; // auto
-	public string css      = null;
-	public int    index    = -1; // none
-	public int    isize    = -1; // auto
-	public int    maxcols  = 7;
-	public int    maxlbl   = -1; // auto
-	public bool   horiz    = false;
-	public bool   center   = false;
-	public bool   notooltip = false;
-	public bool   nosearch = false;
-	public bool   noparse  = false; // treat every stdin line as plain text; see run_dmenu()
-	public bool   stay     = false;
-	public bool   solid    = false;
-	public bool   full     = false;
-	public bool   sync     = false;
-	public bool   floating = true; // --nofloating disables the resizable-toggle trick in main_window.vala's show_win()
-	public bool   multi    = false;
-	public string done     = "Done"; // --multi mode's Done button text
-	public bool   oneshot  = true; // --nooneshot: print each launched item and keep running instead of exiting; see cmd=exit
-	public int    maxtoolbar = 3; // beyond this many where=toolbar items, the rest go in a "More" overflow menu
+	public string  mode       = "dmenu";
+	public string  title      = null;
+	public string  prompt     = null;
+	public string  dims       = null;   // auto
+	public string  css        = null;
+	public int     index      = -1;     // none
+	public int     isize      = -1;     // auto
+	public int     maxcols    = 7;
+	public int     maxlbl     = -1;     // auto
+	public bool    horiz      = false;
+	public bool    center     = false;
+	public bool    notooltip  = false;
+	public bool    nosearch   = false;
+	public bool    noparse    = false;  // treat every stdin line as plain text; see run_dmenu()
+	public bool    stay       = false;
+	public bool    solid      = false;
+	public bool    full       = false;
+	public bool    sync       = false;
+	public bool    floating   = true;   // --nofloating disables the resizable-toggle trick in window.vala's show_win()
+	public bool    multi      = false;
+	public string  done       = "Done"; // --multi mode's Done button text
+	public bool    oneshot    = true;   // --nooneshot: print each launched item and keep running instead of exiting; see cmd=exit
+	public bool    server     = false;  // --server: long-lived session for a driving program; see run_dmenu()
+	public bool    headerbar  = false;  // --headerbar: the action bar is the window's title bar
+	public string? aux_path   = null;   // --aux: a fifo for helper processes of the driver (jobs)
+	public string? state_key  = null;   // --state-key: persist pane/window sizes under this name
+	public string  layout     = "grid"; // "grid" or "list"; --server views may force one
+	public int     maxtoolbar = 3;      // beyond this many where=toolbar items, the rest go in a "More" overflow menu
 
 	// Populated in the constructor below from ENV_VARS (defined above
 	// class Opts) -- see there for names, descriptions and defaults.
@@ -139,9 +144,9 @@ class Opts {
 	private GLib.OptionEntry[] _entries;
 
 	public Opts() {
-		this.pkg_query_cmd     = env_or_default("GMENU_PKG_QUERY_CMD");
-		this.pkg_uninstall_cmd = env_or_default("GMENU_PKG_UNINSTALL_CMD");
-		this.editor             = Environment.get_variable("GMENU_EDITOR");
+		this.pkg_query_cmd       = env_or_default("GMENU_PKG_QUERY_CMD");
+		this.pkg_uninstall_cmd   = env_or_default("GMENU_PKG_UNINSTALL_CMD");
+		this.editor              = Environment.get_variable("GMENU_EDITOR");
 		this.power_sleep_cmd     = env_or_default("GMENU_POWER_SLEEP_CMD");
 		this.power_shutdown_cmd  = env_or_default("GMENU_POWER_SHUTDOWN_CMD");
 		this.power_restart_cmd   = env_or_default("GMENU_POWER_RESTART_CMD");
@@ -187,6 +192,11 @@ class Opts {
 			{ "maxtoolbar", 0,  OptionFlags.NONE,    OptionArg.INT,      ref this.maxtoolbar, "max toolbar items shown before overflowing into a More menu", "INT" },
 			{ "oneshot",    0,  OptionFlags.NONE,    OptionArg.NONE,     ref this.oneshot,   "print and exit once item(s) are selected (default)", null },
 			{ "nooneshot",  0,  OptionFlags.REVERSE, OptionArg.NONE,     ref this.oneshot,   "print and keep running instead of exiting (undoes --oneshot; see :: cmd=exit)", null },
+			{ "server",    0,   OptionFlags.NONE,    OptionArg.NONE,     ref this.server,    "long-lived session for a driving program (views, events, key bindings, preview); implies --nooneshot --stay", null },
+			{ "headerbar", 0,   OptionFlags.NONE,    OptionArg.NONE,     ref this.headerbar, "put the action bar (buttons, path bar) in the title bar instead of a row (--server)", null },
+			{ "aux", 0,   OptionFlags.NONE,    OptionArg.FILENAME, ref this.aux_path, "--server: a fifo that helper processes write progress and events to", "PATH" },
+			{ "state-key", 0,   OptionFlags.NONE,    OptionArg.STRING,   ref this.state_key, "remember pane sizes (and window size) between runs under this name", "STR" },
+			{ "layout",    0,   OptionFlags.NONE,    OptionArg.STRING,   ref this.layout,    "item layout: grid (default) or list", "STR" },
 			{ "sync",      0,   OptionFlags.NONE,    OptionArg.NONE,     ref this.sync,      "wait for all input before showing", null },
 			{ "nosync",    0,   OptionFlags.REVERSE, OptionArg.NONE,     ref this.sync,      "don't wait for all input (undoes --sync)", null },
 			// collects the bare command (apps/power/yesno) plus, for
@@ -305,10 +315,12 @@ class Opts {
 		// there is no need to handle --help by hand any more
 		ctx.set_summary(
 			"Commands:\n" +
-			"  apps    show desktop files from default directories\n" +
-			"  power   system power options\n" +
-			"  yesno   yes/no prompt\n" +
-			"  (NONE)  dmenu-like behavior");
+			"  apps       show desktop files from default directories\n" +
+			"  power      system power options\n" +
+			"  yesno      yes/no prompt\n" +
+			"  shell-lib  print the shell library for scripts, to use as\n" +
+			"             eval \"$(gmenu shell-lib)\" (see PROTOCOL.org)\n" +
+			"  (NONE)     dmenu-like behavior");
 		ctx.set_description(
 			"Input:\n" +
 			"  stdin can be any of the following when the command is (NONE)\n" +
@@ -384,6 +396,36 @@ class Opts {
 			"  string); >>jfile, >>json-file STR; >>power; >>desktops <STR>;\n" +
 			"  >>select <INT>. Prefer the syntax above in new scripts.\n" +
 			"\n" +
+			"\n" +
+			"Server mode (--server):\n" +
+			"  One long-lived window for a driving program (fmz, ...), which\n" +
+			"  changes what is shown without the window ever closing. The\n" +
+			"  program writes views on stdin and reads events from stdout.\n" +
+			"  A view:\n" +
+			"      :: cmd=begin view=N [layout=list|grid] [keep=query]\n" +
+			"      :: cmd=set prompt=.. header=.. query=.. index=N multi=true\n" +
+			"                 preview=<sh cmd, {} = value, {n} = index>\n" +
+			"                 preview-pos=right|down|hidden base=<dir> fileicons=true\n" +
+			"      :: cmd=bind key=ctrl-c do=emit\n" +
+			"      :: cmd=items-begin end=<SENTINEL>\n" +
+			"      <one raw item per line, no syntax, ANSI colors allowed>\n" +
+			"      <SENTINEL>\n" +
+			"      :: cmd=commit\n" +
+			"  `do' is emit, or accept, abort, first, last, up, down, toggle,\n" +
+			"  toggle+up, toggle+down, select-all, clear-selection, preview-up,\n" +
+			"  preview-down, toggle-layout, clear-query. Key names are fzf's:\n" +
+			"  ctrl-x, alt-up, shift-down, f5, enter, esc, del, home, ...\n" +
+			"  Output system text instead of items with\n" +
+			"      :: cmd=text-begin view=N end=<SENTINEL>  (raw lines)  <SENTINEL>\n" +
+			"  (a line starting with a carriage return replaces the last one).\n" +
+			"  Events, one per user action, on stdout:\n" +
+			"      EVENT <accept|abort|key> <view> <key|-> <focus-index|-1> <count>\n" +
+			"      <query>\n" +
+			"      <count lines: the marked items, or the one under the cursor>\n" +
+			"  Nothing is sent again until the next view begins. `fileicons'\n" +
+			"  makes each item's icon that of the file it names (relative to\n" +
+			"  `base'); the list/grid button, or do=toggle-layout, switches views.\n" +
+			"\n" +
 			"Dims:\n" +
 			"              pixels by default\n" +
 			"  `%':        percent of the current screen geometry\n" +
@@ -433,6 +475,12 @@ class Opts {
 				return null;
 			}
 		}
+
+		if (this.server) {
+			this.stay    = true;
+			this.oneshot = false;
+		}
+		if (this.layout != "list") this.layout = "grid";
 
 		if (this.nb_color != null) {
 			if (this.css == null) this.css = "";

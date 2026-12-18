@@ -1,3 +1,4 @@
+// The yes/no confirmation mode.
 delegate void OnYesNoAns(bool yes);
 
 // `onans' must be `owned': it is captured by the win.onlaunch closure below,
@@ -9,7 +10,7 @@ int run_yesno(GMenuWin win, string? q=null, owned OnYesNoAns? onans=null) {
 	if (win.opts.prompt == null) {
 		win.opts.prompt = q == null ? "Are you sure?" : q + "?";
 	}
-	win.opts.dims     = "20%x1%";
+	win.opts.dims     = "max(20%,360)*max(1%,110)";
 	win.opts.index    = 0;
 	win.opts.isize    = 0;
 	win.opts.maxcols  = 2;
@@ -31,8 +32,8 @@ int run_yesno(GMenuWin win, string? q=null, owned OnYesNoAns? onans=null) {
 		return true;
 	};
 
-	win.push(new Item("Yes"));
-	win.push(new Item("No"));
+	win.feed.push(new Item("Yes"));
+	win.feed.push(new Item("No"));
 
 	return 0;
 }

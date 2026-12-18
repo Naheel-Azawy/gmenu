@@ -1,5 +1,6 @@
+// Items from JSON.
 void load_json_str(GMenuWin win, string j) {
-	win.push(new Item.from_json_str(j));
+	win.feed.push(new Item.from_json_str(j));
 }
 
 void load_json_file(GMenuWin win, string json_file) {
@@ -10,7 +11,7 @@ void load_json_file(GMenuWin win, string json_file) {
 		Item item;
 		foreach (var node in elems.get_elements()) {
 			item = new Item.from_json(node);
-			win.push(item);
+			win.feed.push(item);
 		}
 	} catch (Error e) {
 		stderr.printf("Failed opening JSON file '%s'\n", json_file);

@@ -1,3 +1,4 @@
+// The power menu mode.
 int run_power(GMenuWin win) {
 	if (win.opts.title == null) {
 		win.opts.title = "Power";

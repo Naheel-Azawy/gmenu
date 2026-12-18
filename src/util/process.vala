@@ -72,13 +72,44 @@ string shell_quote(string s) {
 	return "'" + s.replace("'", "'\\''") + "'";
 }
 
+// GL costs a list of lines some 70 MB: GDK opens Mesa (with many drivers
+// also LLVM) at start, even when the window is then drawn by cairo. So GL is
+// off unless the user picks a renderer with GSK_RENDERER (ngl, gl, vulkan).
+// GTK before 4.16 reads GDK_DEBUG=gl-disable, later ones GDK_DISABLE=gl.
+string? gl_var = null;  // the variable changed, and its value before
+string? gl_old = null;
+
+void no_gl_unless_asked() {
+	if (Environment.get_variable("GSK_RENDERER") != null) return;
+	bool old_gtk = Gtk.get_major_version() == 4 && Gtk.get_minor_version() < 16;
+	gl_var = old_gtk ? "GDK_DEBUG" : "GDK_DISABLE";
+	string val = old_gtk ? "gl-disable" : "gl";
+	gl_old = Environment.get_variable(gl_var);
+	Environment.set_variable(gl_var, gl_old == null || gl_old == "" ? val : gl_old + "," + val, true);
+	// and go straight to cairo, without trying GL and Vulkan first
+	Environment.set_variable("GSK_RENDERER", "cairo", true);
+}
+
+// The environment of the programs gmenu starts: as gmenu got it
+string[] child_env() {
+	string[] env = Environ.get();
+	if (gl_var != null) {
+		env = Environ.unset_variable(env, "GSK_RENDERER");
+		env = gl_old == null ? Environ.unset_variable(env, gl_var)
+		                     : Environ.set_variable(env, gl_var, gl_old, true);
+	}
+	return env;
+}
+
 int system(string cmd) {
-    try {
-		Process.spawn_command_line_async(cmd);
+	try {
+		string[] argv;
+		Shell.parse_argv(cmd, out argv);
+		Process.spawn_async(null, argv, child_env(), SpawnFlags.SEARCH_PATH, null, null);
 		return 0;
-    } catch (SpawnError e) {
-        return -1;
-    }
+	} catch (Error e) {
+		return -1;
+	}
 }
 
 string? uninstall_cmd_of(string file, string query_cmd, string uninstall_cmd) {
@@ -169,4 +200,29 @@ int locate_file(string f) {
 	if (!exists("xdg-open")) return -1;
 	string dir = GLib.Path.get_dirname(f);
 	return system("xdg-open " + shell_quote(dir));
+}
+
+// ---- memory ----
+[CCode (cname = "mallopt", cheader_filename = "malloc.h")]
+extern int mallopt(int param, int value);
+[CCode (cname = "malloc_trim", cheader_filename = "malloc.h")]
+extern int malloc_trim(size_t pad);
+
+// glibc gives every thread that allocates its own 64 MB arena: with GTK's
+// threads and the icon decoders that is most of the virtual size. Two are
+// plenty here.
+void memory_setup() {
+	mallopt(-8 /* M_ARENA_MAX */, 2);
+}
+
+// After a burst of work (decoding images at full size to make thumbnails),
+// glibc keeps the freed memory. Give it back once things are quiet.
+uint memory_trim_id = 0;
+void memory_trim_soon() {
+	if (memory_trim_id != 0) return;
+	memory_trim_id = GLib.Timeout.add(1500, () => {
+		memory_trim_id = 0;
+		malloc_trim(0);
+		return false;
+	});
 }

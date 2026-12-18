@@ -1,3 +1,4 @@
+// The application launcher mode.
 int run_apps(GMenuWin win) {
 	if (win.opts.title == null) {
 		win.opts.title = "Apps";

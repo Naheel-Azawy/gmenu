@@ -1,61 +1,419 @@
-#maincontainer {
-    background-color: rgba(0, 0, 0, 0.5);
-    padding-top: 20px;
+/*
+ * gmenu style sheet.
+ *
+ * Colours, fonts and widget looks come from the system GTK theme. This file
+ * only sets spacing and shapes that the layouts depend on, plus a few
+ * highlights derived from the theme's own colours.
+ */
+
+
+/* ---- window -------------------------------------------------------- */
+
+/* Pure black. Translucent without --solid, fully opaque with it. */
+window.background {
+    background-color: transparent;
 }
 
-#searchbox {
-    background:    none;
-    border-color:  #999;
-    color:         #ccc;
+window.solid.background {
+    background-color: #000;
 }
+
+#maincontainer {
+    padding-top: 20px;
+    background-color: rgba(0, 0, 0, 0.6);
+}
+
+window.solid #maincontainer {
+    background-color: #000;
+}
+
+
+/* ---- bars and spacing ---------------------------------------------- */
 
 #prompt {
     margin-right: 24px;
 }
 
-button {
-    background:    none;
-    border-color:  #999;
-    color:         #ccc;
+#toolbar {
+    margin: 0 24px 12px 24px;
 }
 
-button:hover {
-    background: #222;
+#actionbar {
+    margin: 0 24px 8px 24px;
 }
 
-button:focus {
-   color:       black;
-   background:  #aaa;
-   font-weight: normal;
+#actionbar #toolbar,
+#actionbar.in-headerbar {
+    margin: 0;
 }
 
-#searchbox:focus {
-    background: #222;
+#actionbar #prompt {
+    margin-right: 8px;
+}
+
+#actionbar #searchbox {
+    min-height: 0;
+    padding: 4px 8px;
+    border-radius: 8px;
+}
+
+#sidebar {
+    margin: 0 4px 0 12px;
+    min-width: 120px;
+}
+
+#statusbar {
+    margin: 4px 24px 6px 24px;
+    font-size: 0.9em;
+    opacity: 0.7;
+}
+
+#jobsbar {
+    margin: 4px 24px 2px 24px;
+}
+
+
+/* ---- flat tool buttons, path bar crumbs ---------------------------- */
+
+button.gmenu-tool,
+button.crumb,
+button.gmenu-eject,
+button.toast-action {
+    padding: 4px 8px;
+    min-height: 0;
+    border-radius: 6px;
+    border: none;
     box-shadow: none;
+    background: none;
 }
 
-flowboxchild {
-    transition-duration: 200ms;
-    background-color: rgba(0, 0, 0, 0);
-    box-shadow: none;
-    color: #aaa;
-    outline: none; /* https://askubuntu.com/a/1141668 */
-    border-radius: 10px;
+button.gmenu-tool:hover,
+button.crumb:hover,
+button.gmenu-eject:hover,
+button.toast-action:hover {
+    background: alpha(currentColor, 0.14);
+}
+
+button.gmenu-tool:checked {
+    background: alpha(currentColor, 0.18);
+}
+
+button.crumb.current {
+    font-weight: bold;
+}
+
+#pathbar {
+    padding: 0 4px;
+    border-radius: 8px;
+    border: 1px solid alpha(currentColor, 0.2);
+    background: #0d0d0d;
+}
+
+
+/* ---- sidebar ------------------------------------------------------- */
+
+list.gmenu-side {
+    background: none;
+}
+
+/* a narrow window: the sidebar over the list, the list dimmed behind it */
+#sidebar.side-over {
+    margin: 0;
+    padding: 6px 8px 0 12px;
+    background-color: #111;
+    border-right: 1px solid alpha(white, 0.28);
+    box-shadow: 4px 0 16px alpha(black, 0.6);
+}
+
+.side-scrim {
+    background-color: alpha(black, 0.45);
+}
+
+list.gmenu-side > row {
+    padding: 6px 10px;
+    margin: 1px 0;
+    border-radius: 8px;
+}
+
+list.gmenu-side > row:hover {
+    background: alpha(currentColor, 0.07);
+}
+
+list.gmenu-side > row.side-head {
+    padding: 12px 10px 2px 10px;
+    background: none;
+}
+
+label.side-section {
+    font-size: 0.85em;
+    font-weight: bold;
+    opacity: 0.6;
+}
+
+
+/* ---- item views: grid, list and details ---------------------------- */
+
+gridview.itemview,
+listview.itemview,
+columnview.itemview,
+columnview.itemview > listview {
+    background: transparent;
+}
+
+/* One cell or row. The border is always there (transparent) so that
+   selecting does not change the size. */
+gridview.itemview > child,
+gridview.itemview > row,
+listview.itemview > row {
+    min-width: 0;
+    min-height: 0;
+    margin: 1px;
+    padding: 0;
     border: 2px solid transparent;
-    margin: 2px;
+    border-radius: 8px;
+    background: transparent;
+    outline: none;
 }
 
-flowboxchild:selected {
-    background-color: rgba(255, 255, 255, 0.2);
+listview.itemview > row {
+    margin: 1px 0;
+}
+
+gridview.itemview > child:selected,
+gridview.itemview > row:selected,
+listview.itemview > row:selected {
+    border-color: alpha(@theme_selected_bg_color, 0.9);
+    background-color: alpha(@theme_selected_bg_color, 0.35);
+}
+
+.itemrow {
+    padding: 4px;
+    border-radius: 6px;
+}
+
+/* the cursor of the classic modes (apps, dmenu) */
+.itemrow.cursor {
+    background: alpha(currentColor, 0.12);
+}
+
+/* details view */
+columnview.itemview > listview > row {
+    margin: 1px 0;
+    padding: 0 4px;
+    border-radius: 6px;
+    background: transparent;
+    outline: none;
+}
+
+columnview.itemview > listview > row:selected {
+    background-color: alpha(@theme_selected_bg_color, 0.35);
+}
+
+columnview.itemview > listview > row > cell {
+    margin: 0;
+    padding: 0;
+}
+
+columnview.itemview > header > button {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    font-weight: bold;
+}
+
+.cell {
+    padding: 3px 6px;
+    border-radius: 0;
+}
+
+
+/* ---- preview and text panes ---------------------------------------- */
+
+#preview scrolledwindow,
+#textpane scrolledwindow {
+    border: none;
+}
+
+#preview textview,
+#preview textview text,
+#textpane textview,
+#textpane textview text {
+    background: transparent;
+}
+
+#header,
+#texthint {
+    opacity: 0.8;
+}
+
+paned > separator {
+    min-width: 8px;
+    min-height: 8px;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+}
+
+paned > separator:hover {
+    background: alpha(@theme_selected_bg_color, 0.35);
+}
+
+
+/* ---- popup menus and tooltips -------------------------------------- */
+
+popover.gmenu-popup > contents {
+    background-color: #111;
+    border: 1px solid alpha(currentColor, 0.28);
+    padding: 4px;
+    border-radius: 10px;
+}
+
+popover.gmenu-popup box.vertical {
+    margin: 0;
+    padding: 0;
+}
+
+popover.gmenu-popup modelbutton {
+    min-height: 20px;
+    padding: 2px 10px;
+    border-radius: 6px;
+}
+
+popover.gmenu-popup modelbutton > box {
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+    border-spacing: 0;
+}
+
+popover.gmenu-popup modelbutton label {
+    margin: 0;
+}
+
+popover.gmenu-popup separator {
+    min-height: 1px;
+    margin: 3px 6px;
+}
+
+
+/* ---- dialogs, choice lists, toasts --------------------------------- */
+
+box.gmenu-scrim {
+    background: alpha(black, 0.45);
+}
+
+box.gmenu-scrim.clear {
+    background: transparent;
+}
+
+box.gmenu-dialog {
+    padding: 18px;
+    border-radius: 12px;
+    border: 1px solid alpha(currentColor, 0.28);
+    background-color: #111;
+}
+
+box.gmenu-dialog label.dialog-title {
+    font-size: 1.15em;
+    font-weight: bold;
+}
+
+box.gmenu-dialog label.dialog-text.mono {
+    font-family: monospace;
+    font-size: 15px;
+}
+
+button.dialog-button {
+    padding: 6px 16px;
+    border-radius: 6px;
+}
+
+button.dialog-button.suggested {
+    background: #3b7dc4;
     color: #fff;
 }
 
-flowboxchild.nav-cursor {
-    border-color: rgba(255, 255, 255, 0.7);
+button.dialog-button.suggested:hover {
+    background: #4a90d9;
 }
 
-#toolbar {
-    margin-left:   24px;
-    margin-right:  24px;
-    margin-bottom: 12px;
+/* confirmations of dangerous actions (delete, move to Trash, quit) */
+button.dialog-button.destructive {
+    background: #b8372c;
+    color: #fff;
+}
+
+button.dialog-button.destructive:hover {
+    background: #cf4538;
+}
+
+box.gmenu-toast {
+    padding: 6px 8px 6px 18px;
+    border-radius: 22px;
+    border: 1px solid alpha(currentColor, 0.28);
+    background-color: #111;
+}
+
+box.gmenu-empty {
+    font-size: 1.15em;
+    opacity: 0.6;
+}
+
+box.gmenu-choice list.gmenu-choice-list {
+    background: transparent;
+}
+
+box.gmenu-choice row.choice-row {
+    padding: 6px 12px;
+    border-radius: 6px;
+}
+
+box.gmenu-choice row.choice-sep {
+    min-height: 0;
+    padding: 2px 6px;
+}
+
+box.gmenu-choice label.choice-key {
+    font-size: 12px;
+    opacity: 0.5;
+}
+
+
+/* ---- running jobs -------------------------------------------------- */
+
+.job-row {
+    padding: 8px 8px 8px 12px;
+    border-radius: 8px;
+    border: 1px solid alpha(currentColor, 0.2);
+    background: #111;
+}
+
+.job-pct,
+.job-detail {
+    font-size: 0.9em;
+    opacity: 0.7;
+}
+
+progressbar.job-bar trough,
+progressbar.job-bar progress {
+    min-height: 6px;
+    border-radius: 3px;
+}
+
+
+/* ---- drag and drop ------------------------------------------------- */
+
+.drop-hover {
+    border-radius: 6px;
+    background: alpha(@theme_selected_bg_color, 0.35);
+    outline: 2px solid @theme_selected_bg_color;
+}
+
+
+/* ---- keyboard focus ------------------------------------------------ */
+
+#searchbox:focus-within,
+button:focus-visible {
+    outline: 2px solid @theme_selected_bg_color;
+    outline-offset: -2px;
 }

@@ -1,3 +1,4 @@
+// Application items from .desktop files.
 string? dotdesktop_str_parse(string line) {
 	string[] sp = line.split("=");
 	if (sp.length < 2) {
@@ -175,6 +176,6 @@ void dotdesktop_push_from_dirs(GMenuWin win, string? dirs_str=null) {
 	dotdesktop_blacklist_fill(ref skip);
 	GLib.List<Item> list = dotdesktop_from_dirs(dirs, ref skip);
 	foreach (Item i in list) {
-		win.push(i);
+		win.feed.push(i);
 	}
 }

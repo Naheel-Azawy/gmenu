@@ -1,9 +1,11 @@
+// Entry point: parses the options, creates the window and runs the mode.
 
 bool main_ended = false;
+GLib.MainLoop main_loop = null;
 
 void main_end() {
 	main_ended = true;
-	Gtk.main_quit();
+	if (main_loop != null) main_loop.quit();
 }
 
 void run_mode(GMenuWin win) {
@@ -14,11 +16,27 @@ void run_mode(GMenuWin win) {
 	case "dmenu": win.ret = run_dmenu(win); break;
 	default:      win.ret = 1;              break;
 	}
-	win.loading_end();
+	win.feed.loading_end();
+}
+
+// gmenu shell-lib: the shell library for scripts, to be eval'ed. It needs no display.
+int print_shell_lib() {
+	string self = "gmenu";
+	try {
+		self = GLib.FileUtils.read_link("/proc/self/exe");
+	} catch (GLib.FileError e) {}
+	print("GM_BIN=${GM_BIN:-%s}\n%s", GLib.Shell.quote(self), SHELL_LIB);
+	return 0;
 }
 
 int main(string[] args) {
-	Gtk.init(ref args);
+	if (args.length == 2 && args[1] == "shell-lib") return print_shell_lib();
+	memory_setup();
+	quiet_known_gtk_noise();
+	no_gl_unless_asked();
+	// without a display only --help can still work
+	bool have_display = Gtk.init_check();
+	main_loop = new GLib.MainLoop();
 
 	// Parsed here, before any window exists, and handed to `win' below --
 	// not parsed via `win.opts.args_parse()' after `new GMenuWin()', as
@@ -32,6 +50,12 @@ int main(string[] args) {
 	if (opts.args_parse(args) == null) {
 		return -1;
 	}
+	if (!have_display) {
+		stderr.printf("gmenu: cannot open the display\n");
+		return 1;
+	}
+	// gmenu has its own dark theme; keep the stock widgets dark too
+	prefer_dark();
 
 	if (!opts.floating) {
 		// "floating" is gmenu's own choice; it isn't reflected in any
@@ -44,7 +68,7 @@ int main(string[] args) {
 		// deprecated Gtk.Window.set_wmclass(), applies process-wide, so
 		// it must run once, here, before any window (including a later
 		// confirmation dialog) is created -- not per-window.
-		Gdk.set_program_class("Gmenu-tiled");
+		GLib.Environment.set_prgname("gmenu-tiled");
 	}
 
 	var win = new GMenuWin();
@@ -52,10 +76,10 @@ int main(string[] args) {
 
 	if (win.opts.sync) {
 		run_mode(win);
-		Gtk.main();
+		main_loop.run();
 	} else {
 		new Thread<void>("modes", () => run_mode(win));
-		Gtk.main();
+		main_loop.run();
 	}
 
 	// Not `return win.ret': if stdin is an endless producer (e.g. a
@@ -73,6 +97,7 @@ int main(string[] args) {
 	// is what actually emits the selected item on stdout, was confirmed
 	// safe across _exit() in isolated testing (unlike raw C printf(),
 	// which was not), there's no reason to leave that to chance.
+	win.flush_state();
 	stdout.flush();
 	Posix._exit(win.ret);
 	return win.ret; // unreachable; satisfies the compiler

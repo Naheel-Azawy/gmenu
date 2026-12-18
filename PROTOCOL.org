@@ -1,0 +1,316 @@
+#+title: The gmenu protocol
+
+gmenu reads text lines on standard input and writes the user's choices to
+standard output. There are two ways to use it:
+
+- *Classic mode* (~gmenu~, ~gmenu --multi~, ~gmenu apps~, ...): items in, the
+  chosen item names out, then gmenu exits (unless ~--nooneshot~ or ~--stay~).
+- *Server mode* (~gmenu --server~): one long-lived window. The driving
+  program sends /views/ and chrome, and gets one /event/ back for each user
+  action. This is what a file manager uses.
+
+Both use the same line syntax. Server mode adds commands and events.
+
+* Line syntax
+
+Every line of standard input is one of the following.
+
+** Items
+A plain line is an item. A line with ~::~ decorates it:
+
+#+begin_src
+text :: key=value key2="value with spaces"
+#+end_src
+
+The text before the first unescaped ~::~ is the item's name. Write ~\::~ for
+a literal ~::~ in the text. Values may contain spaces without quotes as long
+as no later word looks like ~word=~. Quote with ~"..."~ or ~'...'~ to avoid
+that. A value cannot contain a newline.
+
+| key         | meaning                                                              |
+|-------------+----------------------------------------------------------------------|
+| ~name~      | the text shown (same as the text before ~::~)                          |
+| ~exec~      | command run when the item is launched                                |
+| ~icon~      | icon name or image path                                              |
+| ~icon-size~ | icon size in pixels                                                  |
+| ~comment~   | tooltip                                                              |
+| ~selected~  | text shown while the item is under the cursor                        |
+| ~terminal~  | run ~exec~ in a terminal                                               |
+| ~confirm~   | ask "name?" in the window before launching                           |
+| ~id~        | a later item with the same ~id~ replaces this one in place             |
+| ~where~     | ~toolbar~: a button next to the search box instead of a list item      |
+| ~feed~      | launching feeds this line back into gmenu                            |
+| ~redirect~  | where the name is printed: ~stdout~, ~stderr~, a file descriptor number or a file path |
+
+In classic mode, launching an item prints its name (or runs ~exec~) and exits.
+With ~--multi~ the marked items are printed one per line.
+
+** Commands
+A line that starts with ~::~ is a command: ~:: cmd=NAME key=value ...~.
+Classic mode knows the commands in the first table below. Server mode knows
+all of them. A line that is not valid (an unknown key or command, a missing
+required key, an unterminated quote, a server command outside server mode) is
+not an error: it becomes a plain item with the whole line as its text.
+
+| command                              | effect                                            |
+|--------------------------------------+---------------------------------------------------|
+| ~:: cmd=power~                         | add the power menu items                          |
+| ~:: cmd=desktops [dirs=A:B]~           | add applications from .desktop files              |
+| ~:: cmd=json-file path=FILE~           | add items from a JSON file                        |
+| ~:: cmd=set KEY=VALUE ...~             | change a setting while running (see below)        |
+| ~:: cmd=delete id=ID~                  | remove one item (no error when it is not there)   |
+| ~:: cmd=delete-all~                    | remove every item                                 |
+| ~:: cmd=exit~                          | quit (so does the end of standard input)          |
+
+Settings changeable with ~cmd=set~ in every mode: ~title dims css maxcols
+index isize maxlbl center horiz stay notooltip full maxtoolbar oneshot layout~.
+
+** Raw blocks
+~:: cmd=items-begin end=SENT~ (server mode) makes the following lines up to a
+line equal to ~SENT~ plain items with no syntax at all. ANSI colours are
+allowed in them. ~cmd=text-begin~ is the same for a text view, and ~cmd=marks-begin~
+and ~cmd=side-begin~ for marks and the sidebar (below).
+
+** Older syntax and parsing switches
+The older ~>>word arg~ lines (~>>j JSON~, ~>>power~, ~>>desktops DIRS~, ...)
+are deprecated but still work. ~--noparse~ turns all syntax off: every line
+is a plain item. Outside ~--server~ and ~--noparse~ a line that is just ~END~
+ends the input.
+
+* Server mode
+
+** A view
+A view is one screen. It is built and then shown:
+
+#+begin_src
+:: cmd=begin view=7 layout=grid keep=query
+:: cmd=set prompt="Pick" header="/tmp" base=/tmp fileicons=true
+:: cmd=bind key=ctrl-c do=emit
+:: cmd=items-begin end=__END__
+one
+two
+__END__
+:: cmd=commit
+#+end_src
+
+~begin~ discards the previous view's content. ~commit~ shows the view and starts
+listening to the user. The window stays; only its content changes.
+
+| command | parameters |
+|---------+------------|
+| ~begin~ | ~view=N~ (required), ~layout=list\|grid\|detail~, ~keep=query,items~ (~items~ keeps the items and replaces only the chrome, binds and cursor), ~bindset=NAME~ |
+| ~commit~ | the view is complete |
+| ~bind~ | ~key=KEY do=ACTION [when=COND] [bindset=NAME]~ |
+| ~unbind-all~ | drop the view's keys |
+| ~use-binds~ | ~bindset=NAME~: make a named set active, its keys win over the unnamed ones |
+| ~items-begin~ | ~end=SENT~: items follow |
+| ~text-begin~ | ~view=N end=SENT~: a text view of the lines up to ~SENT~ (a line starting with ~\r~ replaces the last line) |
+| ~text-follow~ | ~view=N file=PATH [offset=N]~: a text view that follows a growing file |
+| ~marks-begin~ | ~end=SENT~: values to mark after the next items arrive, one per line (before ~items-begin~) |
+
+** View settings (~cmd=set~)
+| key | meaning |
+|-----+---------|
+| ~prompt~, ~header~ | text before the search box, a line above the list |
+| ~query~ | initial search text |
+| ~index=N~, ~focus=VALUE~ | where the cursor starts (~focus~ wins) |
+| ~multi=true~ | the user may mark several items |
+| ~preview=CMD~, ~preview-pos=right\|down\|hidden~ | a shell command run in ~base~ with ~{}~ (the quoted item) and ~{n}~ (its index); asynchronous and debounced; a line ~@@image PATH~ in its output shows that image |
+| ~base=DIR~ | directory item names are relative to |
+| ~fileicons=true~, ~thumbs=true~ | each item gets the icon of the file it names, and a tooltip with its type, size (or item count) and modification time; ~thumbs~ uses image, video (ffmpeg) and PDF (pdftoppm) thumbnails |
+| ~delim=D display-field=N value-field=N~ | items are fields split on ~D~ (~tab~ for a tab); field N is shown, field N is reported in events; a search sees all fields |
+| ~columns="Title:field[:type[:width]];..."~ | columns of the ~detail~ layout. ~field~ is a number or ~@size~ ~@mtime~ ~@type~ ~@perm~ (read from the file the item names, only for rows on screen). ~type~ is ~text~ or ~num~ |
+| ~group-field=N\|@dir~ | items with a smaller field N (for ~@dir~: folders, links to folders included) stay first whatever the sort |
+| ~sort=COL[:desc]~, ~sort-default=COL[:desc]~ | the initial sort; ~sort-default~ applies only until the user chooses one |
+| ~path=PATH path-home=DIR path-card=true~ | the path bar (below) |
+| ~status=TEXT status-right=TEXT~ | the status bar: ~%n~ shown items, ~%t~ all, ~%m~ marked, ~%c~ item under the cursor, ~%%~; ~%?m{text}~ shows the text only when that count is above zero |
+| ~side-active=VALUE~ | highlight a sidebar entry |
+| ~chrome=hidden~, ~layout-button=false~ | hide the bars, or only the layout button |
+| ~empty~, ~empty-filtered~, ~empty-icon~ | the note shown when nothing is listed, or nothing matches |
+| ~dnd=files~ | items are drag sources and folders are drop targets. Only the icon and the name of an item take a press: beside them a drag draws the selection rectangle and a click clears the selection |
+
+** Actions
+~ACTION~ in ~bind~ and ~menu-item~: ~emit accept abort first last up down toggle
+toggle+up toggle+down select-all clear-selection preview-up preview-down
+toggle-layout toggle-preview toggle-sidebar clear-query edit-path
+context-menu menu:NAME sort:COL[:desc] sort-reverse zoom-in zoom-out zoom-reset
+layout-grid layout-list layout-detail~.
+
+Key names are those of fzf: ~ctrl-x alt-up shift-down f5 enter esc del home~,
+and ~mouse-2 mouse-8 mouse-9~ with optional ~ctrl-~ or ~alt-~. ~enter~ and ~esc~
+accept and abort unless bound. ~emit~ sends the key as an event.
+
+~COND~ (in ~when~): a comma separated AND of ~none one many any dir file image
+ext:a;b grid list detail~, each optionally starting with ~!~.
+
+** Window chrome
+A client builds the bars it needs. User actions come back as events whose key
+is ~prefix:argument~ (the argument is percent-escaped, so it is one word).
+
+| command | effect |
+|---------+--------|
+| ~tool id=ID [icon=NAME] [label=T] [tooltip=T] [kind=button\|toggle\|menu\|sep] [side=start\|end] [enabled=false] [active=true] [menu=NAME] [do=ACTION] [narrow=hide]~ | an action bar button, created or changed by ~id~ (only the given keys change). A click is the key ~tool:ID~ unless it has ~do~. ~narrow=hide~ hides it below 560 px |
+| ~tool-remove id=ID~, ~tool-clear~ | remove one button, or all |
+| ~menu-item menu=NAME [id=ID] [label=T] [do=ACTION] [key=K] [when=COND] [checked=true] [enabled=false] [sep=true]~ | an entry of a menu. ~NAME~ is a toolbar menu, ~ctx~ (right click on an item) or ~ctx-empty~ (right click on empty space). Choosing an entry without ~do~ is the key ~menu:ID~ |
+| ~menu-clear menu=NAME~ | empty a menu |
+| ~side-begin end=SENT~ | the sidebar (lasts the session): lines ~VALUE<TAB>LABEL<TAB>ICON<TAB>SECTION<TAB>FLAGS~, flag ~e~ adds an eject button |
+| ~side-clear~ | remove the sidebar |
+
+The path bar shows one button per part of ~path~ (a path not starting with ~/~
+is one crumb that goes nowhere; ~icon-name\|Label~ adds an icon). ~path-home~
+shows that part as a home icon. With ~path-card=true~ editing the path sends
+~path-card:PATH~ and the client answers with a card; otherwise an inline entry
+is used and ~Enter~ sends ~path-edit:TEXT~.
+
+** Dialogs, menus, toasts
+| command | effect |
+|---------+--------|
+| ~dialog id=ID title=T [text=T] [input=true value=V select=all\|stem] [password=true] [placeholder=T] [ok=L] [cancel=L] [buttons="a\|b"] [danger=true] [mono=true] [wide=true]~ | a card over the view. ~danger=true~ makes the first button red. ~mono~ is a fixed font that scrolls (a report). ~cancel=""~ leaves out Cancel |
+| ~toast text=T [id=ID] [action=LABEL] [timeout=MS]~ | a short message. The action button sends ~toast:ID~ |
+| ~toast-clear~ | remove it |
+| ~popup menu=NAME [at=cursor\|center]~ | a menu filled with ~menu-item~ as a small popup |
+| ~choose menu=NAME [title=T] [filter=false] [free=true]~ | the same menu as a centred card with a filter; with ~free~ the typed text is an answer too |
+
+In classic mode an item with ~confirm=true~ asks in a dialog over the list.
+
+** Clipboard, watching, jobs
+| command | effect |
+|---------+--------|
+| ~clipboard-set mode=copy\|cut\|clear end=SENT~ | publish the paths on the following lines (until ~SENT~) as files on the system clipboard (GdkFileList, ~x-special/gnome-copied-files~ and text) |
+| ~clipboard-get id=NAME~ | answered with the event ~key clip:NAME~. Its values are the mode (empty when the clipboard holds no files), then the paths |
+| ~watch path=DIR~ | watch a folder (moves included; plain content changes are ignored). After 400 ms without further changes the untracked event ~key watch~ is sent. An empty path stops watching |
+
+* Events (standard output)
+
+#+begin_src
+EVENT <accept|abort|key> <view> <key|-> <cursor index|-1> <count>
+<query>
+<count lines: the marked items, else the item under the cursor>
+#+end_src
+
+- ~accept~: the user chose (~Enter~, double click). ~abort~: ~Esc~.
+  ~key~: a bound key or an interface action; the second field names it.
+- ~view~ is the number of the view the answer belongs to. Compare it with the
+  view you are waiting for: an older one was sent before the window caught up.
+- The values are what the user acted on: the marked items, else the one under
+  the cursor. With ~delim~ and ~value-field~ they are that field.
+
+*Tracked* events freeze the window: after one is sent, input is ignored (and
+the list dims) until the next ~begin~. Keys pressed meanwhile are dropped, not
+queued. *Untracked* events never freeze it. The driver may answer them or not.
+
+Event keys the window produces itself:
+
+| key | when |
+|-----+------|
+| ~tool:ID~ | an action bar button |
+| ~menu:ID~, ~menu-cancel:NAME~, ~menu-text:NAME~ | a menu entry; the menu closed; free text from ~choose~ |
+| ~dialog:ID:ok~, ~dialog:ID:cancel~, ~dialog:ID:bN~ | a dialog answer (an entry's text is the first value) |
+| ~toast:ID~ | a toast action |
+| ~path:PATH~, ~path-edit:TEXT~, ~path-card:PATH~ | the path bar |
+| ~side:VALUE~, ~side-eject:VALUE~, ~side-menu:VALUE~ | the sidebar: click, eject, right click |
+| ~drop:copy~, ~drop:move~ | a drop (~Ctrl~ copies). The first value is the target (empty: the current folder, else a folder, a sidebar entry or a path part), then the dropped paths. Tracked |
+| ~clip:NAME~ | the answer to ~clipboard-get~ |
+| ~watch~ | the watched folder changed. Untracked: the cursor value, then the marked values |
+| ~job-cancel:ID~ | the cancel button of a job. Untracked |
+| any bound key | e.g. ~ctrl-c~, ~f5~, ~mouse-2~ |
+
+* The aux channel (~--aux PATH~)
+With ~--server --aux PATH~ gmenu also reads commands from the fifo ~PATH~, so
+helper processes can report without going through the driver's standard
+input. One command per line, same syntax. Open the fifo read-write
+(~1<>PATH~ in a shell) so the writer never blocks.
+
+| command | effect |
+|---------+--------|
+| ~progress id=J label=T [text=T] [value=0..1] [cancel=true]~ | show or update a row in the jobs bar above the status bar. ~value=-1~ pulses. ~cancel=true~ adds a cancel button (event ~job-cancel:J~) |
+| ~progress-end id=J~ | remove the row |
+| ~toast~, ~toast-clear~ | as on standard input |
+| ~inject key=NAME~ | send the untracked event ~key NAME~ to the driver, with the cursor value first, then the marked values |
+
+* Other behaviour
+- ~--state-key NAME~ keeps the window size, the pane widths, zoom, layout and
+  sort in ~$XDG_STATE_HOME/gmenu/NAME.json~.
+- The preview hides below 1000 px (and moves to the bottom below 760 px). Below
+  760 px the sidebar is not docked: ~F9~ or its button shows it over the list,
+  and choosing an entry, a click beside it or ~Esc~ closes it. Otherwise a
+  choice made with a button or key (~F9~, ~F3~) is kept when the window is
+  resized.
+- In server mode an item with a ~comment~ shows it as a tooltip
+  (~--notooltip~ turns tooltips off).
+- ~--headerbar~ puts the action bar into the title bar.
+- Classic modes: ~--multi~ marks with ~Space~ and ~Ctrl-a~, and a Done button
+  (text from ~--done~) prints the marked items.
+
+* Shell library
+~gmenu shell-lib~ prints a POSIX shell script (the file ~src/shell/gmenu-lib.sh~,
+built into the binary). ~eval "$(gmenu shell-lib)"~ defines the functions below
+and sets ~GM_BIN~ to the gmenu that printed them. The functions hide the fifos,
+the quoting, the view numbers and the reading of events.
+
+#+begin_example
+ gmenu shell library: drive a gmenu --server window from a POSIX shell script.
+
+   eval "$(gmenu shell-lib)"
+   gm_start --title Demo
+   printf 'one\ntwo\nthree\n' | gm_show --set prompt="Pick" --bind "ctrl-c emit"
+   gm_wait_view
+   echo "$ev_kind $ev_key: $ev_vals"
+   gm_stop
+
+ The window stays open between views. File descriptor 3 carries commands to
+ gmenu and 4 the events from it, so any function here can be used in a
+ subshell, but variables set in a subshell are lost with it (gm_wait_view
+ sets ev_* in the shell that runs it). The syntax of the commands and events is
+ in PROTOCOL.org.
+
+ Session
+   gm_start [GMENU OPTIONS]    start the window (gmenu --server ...). Sets
+                               GM_DIR, GM_AUX (a fifo other processes may
+                               write commands to) and GM_PID
+   gm_stop                     close the window
+   GM_BIN                      the gmenu program to run
+
+ Commands
+   gm_cmd NAME [KEY=VALUE]...  send ":: cmd=NAME KEY="VALUE" ..."
+   gm_fmt NAME [KEY=VALUE]...  the same, printed instead of sent
+   gm_quote TEXT               TEXT escaped for the inside of "..."
+   gm_unescape TEXT            undo the %XX escapes of an event argument
+
+ Views
+   gm_show [OPTIONS] < ITEMS   show the lines of stdin as a view. Options:
+     --layout list|grid|detail     force a layout
+     --keep query|items            keep the query or the items of the last view
+     --set KEY=VALUE               a view setting (prompt, header, query,
+                                   multi, preview, base, columns, path, ...)
+     --bind 'KEY ACTION [WHEN]'    a key; ACTION is a gmenu action or "emit"
+     --line TEXT                   any protocol line(s), sent as they are
+     --marks VALUES                values to mark (one per line)
+     --watch DIR                   send the event "watch" when DIR changes
+     --skip-empty                  ignore empty lines on stdin
+   gm_wait_view                wait for the user's event on the view shown last
+                               (sets ev_*). Returns 1 when the window is gone
+   gm_view [OPTIONS] < ITEMS   gm_show and gm_wait_view. A pipeline runs its
+                               last command in a subshell in many shells, which
+                               loses ev_*: feed it a here-document or a file, or
+                               use  items | gm_show ...  and then  gm_wait_view
+   gm_wait VIEW                events until the one of VIEW (sets ev_*)
+   gm_read_event               one event, whatever view (sets ev_*)
+   gm_text_follow FILE         a text view that follows FILE (sets GM_TV)
+
+ Events: ev_kind (accept, abort or key), ev_key, ev_view, ev_focus (index of
+ the item under the cursor, -1 for none), ev_query and ev_vals (the marked
+ items, else the one under the cursor, one per line, each ending in a
+ newline). When a function gm_on_event is defined, gm_wait calls it for every
+ event of the view: returning success means the event is handled and the wait
+ goes on.
+
+ Window parts
+   gm_dialog ID [KEY=VALUE]... a dialog; sets dlg_key (ok, cancel, bN) and dlg_val
+   gm_toast TEXT [MS [ID [ACTION]]]  a short message
+   gm_pick [--title T] [--free] [--wide] < LINES   a list to choose from; prints
+                               the chosen line (with --free the typed text)
+   gm_wait_menu                wait for the answer of a popup or choose card
+   gm_clip_set copy|cut|clear < PATHS   files on the system clipboard
+   gm_clip_get                 sets clip_mode (copy, cut or empty) and clip_list
+#+end_example

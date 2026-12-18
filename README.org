@@ -1,141 +1,90 @@
 * GMenu
-Yet another dmenu-like utility
-
-** Why?
-I used to be that person who refuses to use anything but the original dmenu, with bunch of patches of course.
-[[https://github.com/Naheel-Azawy/dmenu][My fork of dmenu]] had lots of changes and even included icons, which I haven't seen anyone attempting to implement.
-But then, I had to face it. It's just impractical to write GUI with Xlib alone.
-Another reason is that I wanted something that works with touch screens. GTK handles that by default.
-
-GTK is used here because I don't like Qt. Should it be GTK4? Maybe someday.
-Vala is used because I'm in rush but I didn't want it to be too crappy
+A dmenu-like launcher and menu for GTK4, written in Vala. It starts from a list
+of lines on standard input, with icons, a grid or list layout and touch
+support, and it can also stay open as a menu server for a program such as a
+file manager (see [[./PROTOCOL.org][PROTOCOL.org]]).
 
 ** Installation
+Needs ~valac~, GTK4, libgee and json-glib.
 #+begin_src shell
   sudo make install
 #+end_src
+The build is optimised for size and stripped; ~make DEBUG=1~ builds with debug
+symbols instead.
 
-** Usage and screenshots
-Try ~gmenu --help~ for more.
+gmenu draws with GTK's cairo renderer and keeps GL off, which saves about 70 MB
+of memory (Mesa, often LLVM). ~GSK_RENDERER=ngl gmenu ...~ (or ~gl~, ~vulkan~)
+uses the GPU. Programs started from gmenu get the environment unchanged.
 
-#+begin_src shell-script
-  gmenu apps
+** Usage
+~gmenu --help~ lists every option.
+
+#+begin_src shell
+  gmenu apps                                    # application launcher
+  gmenu power                                   # power menu
+  printf 'hello\nhi\nwelcome\n' | gmenu         # pick a line
+  printf 'Alpha\nBravo\n' | gmenu --multi       # pick several
+  gmenu --server < views > events               # a long-lived window
 #+end_src
 [[./screenshots/apps.png]]
-
-#+begin_src shell-script
-  gmenu power
-#+end_src
-[[./screenshots/power.png]]
-
-#+begin_src shell-script
-  printf 'hello\nhi\nwelcome\n' | gmenu
-#+end_src
 [[./screenshots/dmenu-0.png]]
 
-#+begin_src shell-script
+A line may carry options after ~::~, and a line that starts with ~::~ is a
+command:
+
+#+begin_src shell
   {
       echo hi
-      echo hello
       echo howdy :: icon=application-x-addon
-      echo foo
       echo :: cmd=power
-      echo bar
-      echo :: cmd=desktops dirs="$HOME/.local/share/applications"
       echo :: cmd=set maxcols=3
-  } | gmenu --list -d 15%x39% -i 16 -sf black -sb white -n 2
+  } | gmenu --list -d 15%x39% -i 16 -n 2
 #+end_src
 [[./screenshots/dmenu-1.png]]
 
-Each line is plain text by default; ~text :: key=value key2=value2~ decorates
-it (~name~, ~exec~, ~icon~, ~icon-size~, ~comment~, ~selected~, ~terminal~,
-~confirm~, ~id~, ~where~), and ~cmd~ is a directive instead of an item
-(~power~, ~desktops~, ~json-file~, ~set~ -- the last one changes an option,
-e.g. ~index~, mid-session; ~delete~, ~delete-all~ -- see below). A value can
-contain spaces without quoting -- e.g. an unquoted file path from a script
-that didn't think to quote it still reads correctly, as long as no later
-word in it happens to look exactly like ~word=~; quoting is only needed to
-disambiguate a value against that. Quotes here are just normal shell
-quoting, so plain ~echo~/~printf~ without an outer wrapping quote works
-fine, as above, with no spacing rules to remember: ~::~ is never special to
-any POSIX shell, so unlike some other marker characters (brackets,
-redirection operators, ...) it never needs quoting just to survive being
-echoed. See ~gmenu --help~ for the full syntax.
+The whole line syntax, the server mode, its events and the clipboard, drag and
+drop, folder watching and job reporting are described in [[./PROTOCOL.org][PROTOCOL.org]].
 
-A later item with the same ~id~ as one already shown replaces it in place,
-instead of adding a new one -- for a value that changes over time:
-
-#+begin_src shell-script
-  {
-      i=0
-      while true; do
-          i=$((i + 1))
-          echo "Count: $i :: id=counter"
-          sleep 1
-      done
-  } | gmenu --stay
+** Shell library
+Scripts in POSIX shell can drive a server window with ready made functions:
+#+begin_src shell
+  eval "$(gmenu shell-lib)"
+  gm_start --title Demo
+  printf 'one\ntwo\n' | gm_show --set prompt="Pick"
+  gm_wait_view; echo "$ev_kind $ev_vals"
+  gm_stop
 #+end_src
+The functions are listed in [[./PROTOCOL.org][PROTOCOL.org]].
 
-An item can also be removed outright instead of replaced: ~:: cmd=delete
-id=<STR>~ removes just the one with that id, ~:: cmd=delete-all~ removes
-everything. Either way, an id that doesn't match anything is a silent
-no-op, not an error.
+** Styling
+The window follows the system GTK theme. ~src/style.css~ only sets spacing and
+a black, translucent background (opaque with ~--solid~). ~--css FILE~ adds
+your own style sheet.
 
-~where=toolbar~ places an item as a plain button next to the search box,
-instead of in the normal, filtered, navigable list -- for a handful of
-actions you always want at a glance rather than mixed in with what you're
-searching through. It's still just an item: ~id~-based replace and delete
-work on a toolbar item exactly like they do on a content one.
+** Source layout
+#+begin_example
+src/main.vala     entry point
+src/cli/          options and the saved window state
+src/protocol/     reading stdin: syntax, commands, ANSI text, the aux fifo
+src/window/       the window and the parts it is made of (keys, panes, views, ...)
+src/list/         the item list: model, rows, details columns
+src/ui/           bars, dialogs, toasts, preview
+src/files/        file attributes, icons and thumbnails, clipboard
+src/items/        items, launching, .desktop files, JSON
+src/modes/        apps, power and yes/no modes
+src/util/         process and GTK helpers
+src/shell/        gmenu-lib.sh, the shell library (built into the binary)
+tests/            ~sh tests/run.sh~ runs the quick checks (needs Xvfb and xdotool)
+#+end_example
 
-#+begin_src shell-script
-  {
-      echo Alpha
-      echo Bravo
-      echo Refresh :: where=toolbar icon=view-refresh
-      echo Settings :: where=toolbar
-  } | gmenu
-#+end_src
-
-Each toolbar item gets an automatic, collision-avoiding Alt+letter mnemonic
-(hold Alt to see which letter), and F10 moves keyboard focus to the first
-one -- Tab/Space/Enter from there reach the rest, no mouse required. Beyond
-~--maxtoolbar~ items (3 by default), the rest collect behind an icon-only
-"More" button's menu instead of crowding the row, icons and all.
-
-~--multi~ turns on multi-selection: space toggles whichever item currently
-has keyboard focus, ctrl-a toggles selecting everything currently shown
-(respecting an active search filter), and a "Done" button (its text set
-with ~--done~) next to the search box finishes and prints one selected item
-per line, same as pressing enter does. Clicking, ctrl-clicking, and
-shift-clicking behave the way they would in a file manager.
-
-#+begin_src shell-script
-  printf 'Alpha\nBravo\nCharlie\n' | gmenu --multi
-#+end_src
-
-Finally, ~--noparse~ turns all of the above off: every stdin line is pushed
-as plain text, including one that would otherwise be a directive or
-contain ~::~ -- and unlike the default, a line that's just "END" is no
-longer special either, so only actually closing stdin ends input.
-
-The older ~>>word arg~ syntax below still works but is *deprecated*; prefer
-the one above in new scripts.
-
-#+begin_src shell-script
-  {
-      echo hi
-      echo hello
-      echo '>>j {"name":"howdy","icon":"application-x-addon"}'
-      echo foo
-      echo '>>power'
-      echo bar
-      echo '>>desktops ~/.local/share/applications'
-  } | gmenu --list -d 15%x39% -i 16 -sf black -sb white -n 2
-#+end_src
+** fmz
+[[https://github.com/naheel-azawy/fmz][fmz]] uses gmenu as a file manager window: ~fmz --menu gmenu [DIR]~.
+In ~~/.config/fmzrc.sh~: ~gmenu_layout=list~ (or ~grid~), ~gmenu_dims=1000x650~,
+~gmenu_opts='--nofloating'~.
 
 ** Related links
 - [[https://tools.suckless.org/dmenu/][dmenu]]
-- [[https://github.com/Naheel-Azawy/dmenu][dmenu - personal fork]]
+- [[https://github.com/Naheel-Azawy/dmenu][dmenu, personal fork]]
 - [[https://github.com/nwg-piotr/sgtk-menu][sgtk-menu]]
 - [[https://github.com/nwg-piotr/nwg-drawer][nwg-drawer]]
 
