@@ -46,7 +46,9 @@ string? which(string cmd) {
 			}
 		}
 	}
-	which_cache[cmd] = ret;
+	if (which_cache != null) {
+		which_cache[cmd] = ret;
+	}
 	return ret;
 }
 

@@ -23,6 +23,10 @@ class Item {
 	private Gtk.EventBox _box = null;
 	private Gtk.Label    _lbl = null;
 	private bool         _flowbox_hooked = false;
+	private string?      _name_lc = null;
+	private string?      _exec_lc = null;
+
+	private static Gdk.Cursor? pointer_cursor = null;
 
 	public Item(string name="",
 				string exec="",
@@ -98,6 +102,8 @@ class Item {
 
 		var box = new Box(orien, 0);
 		this._lbl = new Label(this.name);
+		// Empty, fixed-size placeholder; the actual icon is filled in
+		// asynchronously by win.icons (see icon_loader.vala)
 		var img = this.win.opts.isize <= 0 ? null : this.app_image(
 			this.icon, this.icon_sz > 0 ? this.icon_sz : this.win.opts.isize);
 
@@ -126,7 +132,11 @@ class Item {
 		this._box = new Gtk.EventBox();
 		this._box.add(box);
 		this._box.enter_notify_event.connect(this.on_hover);
-		this._box.map.connect(this.hook_flowbox_selection);
+		if (this.selected != null && this.selected.length > 0) {
+			// only an item with `selected' text has anything to update
+			// when the selection changes; see hook_flowbox_selection()
+			this._box.map.connect(this.hook_flowbox_selection);
+		}
 
 		// Single mode: a click launches, so a pointer (hand) cursor over
 		// an item signals that, matching normal link/button conventions.
@@ -134,9 +144,12 @@ class Item {
 		// nothing to set here, that's just not overriding it.
 		if (!this.win.opts.multi) {
 			this._box.realize.connect(() => {
-				var display = this._box.get_display();
-				this._box.get_window().set_cursor(
-					new Gdk.Cursor.from_name(display, "pointer"));
+				// one shared cursor object, not one per item
+				if (pointer_cursor == null) {
+					pointer_cursor = new Gdk.Cursor.from_name(
+						this._box.get_display(), "pointer");
+				}
+				this._box.get_window().set_cursor(pointer_cursor);
 			});
 		}
 
@@ -157,7 +170,7 @@ class Item {
 	// or null if this item has none.
 	private Gtk.Image? toolbar_icon() {
 		if (this.icon == "") return null;
-		return this.app_image(this.icon, this.icon_sz > 0 ? this.icon_sz : 16);
+		return this.app_image(this.icon, this.icon_sz > 0 ? this.icon_sz : 16, true);
 	}
 
 	// where=toolbar (GMenuWin.rebuild_toolbar()): a plain button with
@@ -260,6 +273,18 @@ class Item {
 		});
 	}
 
+	// Search match against an already lower-cased phrase. The lower-cased
+	// name and exec are computed once per item instead of on every
+	// keystroke, for every item.
+	public bool matches(string phrase_lc) {
+		if (this._name_lc == null) {
+			this._name_lc = this.name != null ? this.name.down() : "";
+			this._exec_lc = this.exec != null ? this.exec.down() : "";
+		}
+		return this._name_lc.contains(phrase_lc) ||
+			this._exec_lc.contains(phrase_lc);
+	}
+
 	private string tooltip_text() {
 		string res = this.name;
 		if (this.comment != null && this.comment.length > 0) {
@@ -281,7 +306,12 @@ class Item {
 	}
 
 	private void hook_flowbox_selection() {
-		if (this._flowbox_hooked) {
+		// update_lbl_text() only ever changes anything for an item that
+		// has `selected' text; for every other item, a handler on
+		// selected_children_changed would just be N pointless callbacks
+		// per hover or arrow key press in a list of N items.
+		if (this._flowbox_hooked ||
+			this.selected == null || this.selected.length == 0) {
 			return;
 		}
 		var flowboxchild = this._box.get_parent() as FlowBoxChild;
@@ -329,24 +359,13 @@ class Item {
 		return true;
 	}
 
-	private Gtk.Image? app_image(string icon, int isize) {
-		try {
-			if (icon.has_prefix("/")) {
-				var pixbuf = new Gdk.Pixbuf.from_file_at_size(
-					icon, isize, isize);
-				return new Gtk.Image.from_pixbuf(pixbuf);
-			} else {
-				if (icon.has_suffix(".svg") || icon.has_suffix(".png")) {
-					icon = icon.split(".")[0];
-				}
-				var img = new Gtk.Image.from_icon_name(
-					icon, Gtk.IconSize.MENU);
-				img.set_pixel_size(isize);
-				return img;
-			}
-		} catch (Error e) {
-			return new Gtk.Image.from_icon_name(
-				"application-x-executable", isize);
-		}
+	// Returns immediately with an empty image of the final size; the
+	// icon itself is loaded in the background and set on the image once
+	// ready (IconLoader). Nothing here touches the disk or the icon theme.
+	private Gtk.Image? app_image(string icon, int isize, bool urgent = false) {
+		var img = new Gtk.Image();
+		img.set_size_request(isize, isize);
+		this.win.icons.request(img, icon, isize, urgent);
+		return img;
 	}
 }

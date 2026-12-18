@@ -8,6 +8,10 @@ class ItemsContainer {
 	private Item first   = null;
 	private int  margins = 10;
 
+	// The search phrase, lower-cased once per change (update()) rather
+	// than once per item per filter pass (filter_fun()).
+	private string phrase_lc = "";
+
 	// Destinations named by an item's `redirect' field (dmenu.vala's
 	// frag_apply_item()) are opened once and kept open for the rest of
 	// the session, keyed by the exact string given, rather than
@@ -68,6 +72,12 @@ class ItemsContainer {
 
         this.scroll = new Gtk.ScrolledWindow(null, null);
         this.scroll.add(vbox);
+
+		// let the icon loader favor what is on screen; see IconLoader
+		this.win.icons.content = vbox;
+		this.win.icons.vadj    = this.scroll.get_vadjustment();
+		this.scroll.get_vadjustment().value_changed.connect(
+			this.win.icons.reprioritize);
 	}
 
 	public Gtk.ScrolledWindow box() {
@@ -143,16 +153,14 @@ class ItemsContainer {
 	}
 
 	private bool filter_fun(Gtk.FlowBoxChild child) {
-		string p = this.phrase().down();
 		Item item;
 		bool ret;
-		if (p.length <= 0) {
+		if (this.phrase_lc.length <= 0) {
 			item = null;
 			ret = true;
 		} else {
 			item = this.child2item(child);
-			ret = item.name.down().contains(p) ||
-				item.exec.down().contains(p);
+			ret = item.matches(this.phrase_lc);
 		}
 
 		if (ret && this.first == null && item != null) {
@@ -166,9 +174,13 @@ class ItemsContainer {
 		this.launch(item);
 	}
 
+	// Shows just the new item's own widgets: a whole-window show_all()
+	// per pushed item made loading N items O(N^2).
 	public void push(Item item) {
 		item.win = this.win;
-		this.flow.insert(item.box(), -1);
+		var box = item.box();
+		box.show_all();
+		this.flow.insert(box, -1);
 	}
 
 	// Swaps in `item's widget at the position currently held by whatever
@@ -183,7 +195,9 @@ class ItemsContainer {
 		var old_child = this.flow.get_child_at_index(idx);
 		bool was_selected = old_child.is_selected();
 		this.flow.remove(old_child);
-		this.flow.insert(item.box(), idx);
+		var box = item.box();
+		box.show_all();
+		this.flow.insert(box, idx);
 		if (was_selected) {
 			this.select_n(idx);
 		}
@@ -358,7 +372,9 @@ class ItemsContainer {
 
 	public void update() {
 		this.first = null;
+		this.phrase_lc = this.phrase().down();
 		this.flow.invalidate_filter();
+		this.win.icons.reprioritize();
 	}
 
 	public void launch(Item item) {
@@ -576,6 +592,16 @@ class ItemsContainer {
 		Gtk.Widget child = this.scroll.get_child();
 		if (child == null)
 			return;
+
+		// The ScrolledWindow wraps its child in a Viewport. Translate to
+		// the scrolled content itself, not to the Viewport: relative to
+		// the Viewport, y already has the current scroll offset taken
+		// out, and comparing that to the adjustment's value below sent
+		// every repeated call (one per pushed item, with --index) back
+		// up the list instead of to the selected item.
+		var viewport = child as Gtk.Viewport;
+		if (viewport != null && viewport.get_child() != null)
+			child = viewport.get_child();
 
 		int x, y;
 		if (!widget.translate_coordinates(child, 0, 0, out x, out y))

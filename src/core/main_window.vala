@@ -20,7 +20,33 @@ class GMenuWin : Gtk.Window {
 	public int cursor_y = -1;
 
 	public int ret = 0;
-	private Mutex mx = Mutex();
+
+	// Loads this window's item icons in the background; see icon_loader.vala
+	public IconLoader icons = new IconLoader();
+
+	// Everything that touches the widgets (adding, replacing and deleting
+	// items, building the window, applying a live option...) is requested
+	// from the stdin-reading thread, but must run on the main thread.
+	// Each request used to become its own Idle source, and push() then
+	// spun a nested main loop after every item to keep the window alive
+	// -- slow, and recursive, since each nested loop dispatched the next
+	// pending push, which spun its own. Requests now go into one queue
+	// (run_ui()), in order, which one idle callback (drain_ops()) works
+	// through in short, time-boxed slices, yielding to redraws and input
+	// in between. The slice length is the only thing the responsiveness of
+	// the window during a large load depends on.
+	private class WinOp {
+		public SourceFunc fn;
+		public WinOp(owned SourceFunc f) {
+			this.fn = (owned) f;
+		}
+	}
+	private const int64 SLICE_US = 8000;
+	private Mutex          ops_mx        = Mutex();
+	private GLib.Queue<WinOp> ops         = new GLib.Queue<WinOp>();
+	private bool           drain_pending = false;
+	private bool           loading_dirty = false;
+	private bool           index_scroll_pending = false;
 
 	// Maps a non-empty Item.id to its position in `items', so push_real()
 	// can tell a later item with the same id apart from a genuinely new
@@ -53,16 +79,79 @@ class GMenuWin : Gtk.Window {
 	private Gtk.CssProvider? _css_provider = null;
 
 	public void build() {
-		if (this.opts.sync) {
+		this.run_ui(() => {
 			this.build_real();
-			return;
-		}
-		GLib.Idle.add(() => {
-			mx.lock();
-			this.build_real();
-			mx.unlock();
 			return false;
 		});
+	}
+
+	// Runs `fn' on the main thread, in order with everything else passed
+	// to run_ui() -- immediately, inline, with --sync (no main loop is
+	// running yet then, and everything is already in order).
+	private void run_ui(owned SourceFunc fn) {
+		if (this.opts.sync) {
+			fn();
+			return;
+		}
+		bool kick = false;
+		this.ops_mx.lock();
+		this.ops.push_tail(new WinOp((owned) fn));
+		if (!this.drain_pending) {
+			this.drain_pending = true;
+			kick = true;
+		}
+		this.ops_mx.unlock();
+		if (kick) {
+			GLib.Idle.add(this.drain_ops);
+		}
+	}
+
+	private bool drain_ops() {
+		int64 deadline = GLib.get_monotonic_time() + SLICE_US;
+		while (!main_ended) {
+			WinOp? op;
+			this.ops_mx.lock();
+			op = this.ops.pop_head();
+			if (op == null) {
+				this.drain_pending = false;
+			}
+			this.ops_mx.unlock();
+
+			if (op == null) {
+				this.drain_done();
+				return false;
+			}
+			op.fn();
+			if (GLib.get_monotonic_time() >= deadline) {
+				this.drain_done();
+				return true; // more may be queued; come back after redraws
+			}
+		}
+		return false;
+	}
+
+	// Once per slice, instead of once per item
+	private void drain_done() {
+		if (this.loading_dirty) {
+			this.loading_dirty = false;
+			this.loading_update();
+		}
+
+		// scroll into initially selected item, if any. Deferred a little:
+		// the item only has an allocation once GTK has laid it out.
+		if (this.opts.index >= 0 &&
+			this.items.length > this.opts.index &&
+			!this.index_scroll_pending) {
+			this.index_scroll_pending = true;
+			GLib.Timeout.add(40, () => {
+				this.index_scroll_pending = false;
+				FlowBoxChild child = this.items_cont.selected_child();
+				if (child != null) {
+					this.items_cont.smooth_scroll_to(child);
+				}
+				return false;
+			});
+		}
 	}
 
 	// Loads CSS from opts.css (file or inline string) on top of the
@@ -128,8 +217,19 @@ class GMenuWin : Gtk.Window {
 	// the point it's next used (an item pushed after this point, or the
 	// next tooltip/focus-out), so needs nothing further here.
 	public bool set_live_opt(string key, string value) {
+		// Parsing and validating only touches `opts' and is the answer
+		// the caller (reading stdin, on its own thread) needs right now;
+		// what it means for the widgets runs on the main thread, in
+		// order with the items already queued.
 		if (!this.opts.set_live(key, value)) return false;
+		this.run_ui(() => {
+			this.apply_live_opt(key);
+			return false;
+		});
+		return true;
+	}
 
+	private void apply_live_opt(string key) {
 		switch (key) {
 		case "title":
 			this.title = this.opts.title;
@@ -156,8 +256,6 @@ class GMenuWin : Gtk.Window {
 		default:
 			break;
 		}
-
-		return true;
 	}
 
 	private void build_real() {
@@ -584,14 +682,14 @@ class GMenuWin : Gtk.Window {
 	}
 
 	public void loading_end() {
-		GLib.Idle.add(() => {
-			mx.lock();
+		// queued behind every push, so it always lands after the last one
+		this.run_ui(() => {
+			this.loading_dirty = false;
 			if (this.search_entry != null) {
 				this.search_entry.set_placeholder_text(null);
 			}
-			mx.unlock();
 			return false;
-		}, GLib.Priority.LOW);
+		});
 	}
 
 	private void push_real(Item item) {
@@ -620,8 +718,6 @@ class GMenuWin : Gtk.Window {
 				this.items_cont.select_n(this.opts.index);
 			}
 		}
-
-		this.show_all();
 	}
 
 	// where=toolbar (dmenu.vala's frag_apply_item()). A non-empty id
@@ -709,7 +805,7 @@ class GMenuWin : Gtk.Window {
 			this.toolbar_packed.add(more_btn);
 		}
 
-		this.show_all();
+		this.toolbar_row.show_all();
 	}
 
 	// The overflow button for toolbar_items[overflow_start:] -- icon
@@ -797,7 +893,6 @@ class GMenuWin : Gtk.Window {
 		}
 
 		this.items_cont.update();
-		this.show_all();
 	}
 
 	// cmd=delete id=... (dmenu.vala's frag_dispatch_cmd()). A non-matching
@@ -805,14 +900,8 @@ class GMenuWin : Gtk.Window {
 	// replace already has -- e.g. a script re-sending `cmd=delete
 	// id=battery' after that item is already gone shouldn't be an error.
 	public void delete_by_id(string id) {
-		if (this.opts.sync) {
+		this.run_ui(() => {
 			this.delete_by_id_real(id);
-			return;
-		}
-		GLib.Idle.add(() => {
-			mx.lock();
-			this.delete_by_id_real(id);
-			mx.unlock();
 			return false;
 		});
 	}
@@ -830,43 +919,17 @@ class GMenuWin : Gtk.Window {
 
 	// cmd=delete-all (dmenu.vala's frag_dispatch_cmd()).
 	public void delete_all() {
-		if (this.opts.sync) {
+		this.run_ui(() => {
 			this.delete_all_real();
-			return;
-		}
-		GLib.Idle.add(() => {
-			mx.lock();
-			this.delete_all_real();
-			mx.unlock();
 			return false;
 		});
 	}
 
 	public void push(Item item, bool loading=false) {
-		if (this.opts.sync) {
-			this.push_real(item);
-			return;
-		}
-		GLib.Idle.add(() => {
-			mx.lock();
+		this.run_ui(() => {
 			this.push_real(item);
 			if (loading) {
-				this.loading_update();
-			}
-			mx.unlock();
-
-			// scroll into initially selected item, if any
-			if (this.opts.index >= 0 &&
-				this.items.length > this.opts.index) {
-				FlowBoxChild child = this.items_cont.selected_child();
-				if (child != null) {
-					this.items_cont.smooth_scroll_to(child);
-				}
-			}
-
-			// because main loop would get stuck otherwise
-			while (Gtk.events_pending() && !main_ended) {
-				Gtk.main_iteration();
+				this.loading_dirty = true;
 			}
 			return false;
 		});

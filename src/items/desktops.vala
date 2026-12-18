@@ -13,68 +13,79 @@ bool dotdesktop_bool_parse(string line) {
 Item? dotdesktop_parse(string desktop_file) {
 	var ret = new Item();
 
-	var file = File.new_for_path(desktop_file);
-	if (!file.query_exists()) {
-		GLib.stderr.printf("File '%s' doesn't exist.\n", file.get_path());
+	// One read of the whole (small) file, no separate existence check
+	// and no stream/line-reader objects per file: an apps menu parses a
+	// few hundred of these before it can show anything.
+	string contents;
+	try {
+		FileUtils.get_contents(desktop_file, out contents);
+	} catch (FileError e) {
+		if (e is FileError.NOENT) {
+			GLib.stderr.printf("File '%s' doesn't exist.\n", desktop_file);
+		} else {
+			GLib.stderr.printf("%s\n", e.message);
+		}
 		return null;
 	}
-	ret.desktop_file = file.get_path();
+	ret.desktop_file = File.new_for_path(desktop_file).get_path();
 
-	try {
-		bool is_readable = false;
-		var dis = new DataInputStream(file.read());
-		string line;
-		while ((line = dis.read_line(null)) != null) {
-			if (line.has_prefix("[")) {
-				is_readable = line.strip() == "[Desktop Entry]";
-				continue;
-			}
-
+	bool is_readable = false;
+	bool seen_entry  = false;
+	foreach (unowned string line in contents.split("\n")) {
+		if (line.has_prefix("[")) {
+			is_readable = line.strip() == "[Desktop Entry]";
 			if (is_readable) {
-				if (line.has_prefix("NoDisplay=")) {
-					if (dotdesktop_bool_parse(line)) {
-						return null;
-					}
-				}
+				seen_entry = true;
+			} else if (seen_entry) {
+				// Past the [Desktop Entry] group (typically into the
+				// [Desktop Action ...] ones): nothing below is read, so
+				// don't scan the rest of the file.
+				break;
+			}
+			continue;
+		}
 
-				if (line.has_prefix("OnlyShowIn=")) {
-					if (dotdesktop_str_parse(line).length > 0) {
-						return null;
-					}
-				}
+		if (!is_readable) continue;
 
-				if (line.has_prefix("Name=")) {
-					ret.name = dotdesktop_str_parse(line);
-				}
-
-				if (line.has_prefix("Icon=")) {
-					ret.icon = dotdesktop_str_parse(line);
-				}
-
-				if (line.has_prefix("Comment=")) {
-					ret.comment = dotdesktop_str_parse(line);
-				}
-
-				if (line.has_prefix("Terminal=")) {
-					ret.terminal = dotdesktop_bool_parse(line);
-				}
-
-				if (line.has_prefix("Exec=")) {
-					ret.exec = dotdesktop_str_parse(line);
-					if (ret.exec != null && ret.exec.contains("%")) {
-						int exec_i = ret.exec.index_of("%");
-						ret.exec = ret.exec.substring(0, exec_i).strip() +
-							" " +
-							ret.exec.substring(exec_i + 2, -1).strip();
-					}
-				}
+		if (line.has_prefix("NoDisplay=")) {
+			if (dotdesktop_bool_parse(line)) {
+				return null;
 			}
 		}
-		return ret;
-	} catch (Error e) {
-		GLib.stderr.printf("%s\n", e.message);
-		return null;
+
+		if (line.has_prefix("OnlyShowIn=")) {
+			if (dotdesktop_str_parse(line).length > 0) {
+				return null;
+			}
+		}
+
+		if (line.has_prefix("Name=")) {
+			ret.name = dotdesktop_str_parse(line);
+		}
+
+		if (line.has_prefix("Icon=")) {
+			ret.icon = dotdesktop_str_parse(line);
+		}
+
+		if (line.has_prefix("Comment=")) {
+			ret.comment = dotdesktop_str_parse(line);
+		}
+
+		if (line.has_prefix("Terminal=")) {
+			ret.terminal = dotdesktop_bool_parse(line);
+		}
+
+		if (line.has_prefix("Exec=")) {
+			ret.exec = dotdesktop_str_parse(line);
+			if (ret.exec != null && ret.exec.contains("%")) {
+				int exec_i = ret.exec.index_of("%");
+				ret.exec = ret.exec.substring(0, exec_i).strip() +
+					" " +
+					ret.exec.substring(exec_i + 2, -1).strip();
+			}
+		}
 	}
+	return ret;
 }
 
 void dotdesktop_add_from_dir(ref GLib.List<Item> list,
